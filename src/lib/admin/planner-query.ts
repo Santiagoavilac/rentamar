@@ -84,6 +84,7 @@ export function parsePlannerQuery(params: RawParams, maxDays = 62): PlannerQuery
     propertyIds: many(params.propertyIds),
     states: many(params.states),
     search: one(params.q),
+    bookingStatus: one(params.bookingStatus) || undefined,
   });
   const parsed = candidate.success
     ? candidate.data
@@ -99,5 +100,6 @@ export function plannerQueryString(input: PlannerQueryInput): URLSearchParams {
   if (input.propertyIds.length) params.set("propertyIds", input.propertyIds.join(","));
   if (input.states.length) params.set("states", input.states.join(","));
   if (input.search) params.set("q", input.search);
+  if (input.bookingStatus) params.set("bookingStatus", input.bookingStatus);
   return params;
 }

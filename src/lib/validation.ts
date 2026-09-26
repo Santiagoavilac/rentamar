@@ -344,6 +344,9 @@ export const plannerQuerySchema = z
       .max(5)
       .default([]),
     search: z.string().trim().max(160).default(""),
+    bookingStatus: z
+      .enum(["pending_payment", "confirmed", "manual_review", "completed", "expired"])
+      .optional(),
   })
   .refine((d) => d.from < d.to, { message: "Rango inválido", path: ["to"] });
 

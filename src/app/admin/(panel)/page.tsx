@@ -6,11 +6,11 @@ import { PanelHeading } from "@/components/admin/help";
 export default async function AdminHome() {
   const m = await getDashboardMetrics();
   const cards = [
-    ["Pendientes", m.bookings.pendingPayment],
-    ["Confirmadas", m.bookings.confirmed],
-    ["En revisión", m.bookings.manualReview],
-    ["Pagos pendientes", m.payments.pending],
-  ];
+    ["Pendientes", m.bookings.pendingPayment, "/admin/calendar?view=list&bookingStatus=pending_payment"],
+    ["Confirmadas", m.bookings.confirmed, "/admin/calendar?view=list&bookingStatus=confirmed"],
+    ["En revisión", m.bookings.manualReview, "/admin/calendar?view=list&bookingStatus=manual_review"],
+    ["Pagos pendientes", m.payments.pending, "/admin/payments?status=pending"],
+  ] as const;
   return (
     <>
       <AdminPageHeader
@@ -19,11 +19,13 @@ export default async function AdminHome() {
         description="Estado real de reservas, pagos y disponibilidad."
       />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {cards.map(([label, value]) => (
-          <Panel key={String(label)}>
-            <p className="text-sm text-slate-600">{label}</p>
-            <p className="mt-2 text-3xl font-bold">{value}</p>
-          </Panel>
+        {cards.map(([label, value, href]) => (
+          <Link key={label} href={href} className="block transition hover:opacity-80">
+            <Panel>
+              <p className="text-sm text-slate-600">{label}</p>
+              <p className="mt-2 text-3xl font-bold">{value}</p>
+            </Panel>
+          </Link>
         ))}
       </div>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

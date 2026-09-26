@@ -123,7 +123,12 @@ export async function listPlannerData(input: PlannerQueryInput): Promise<Planner
     )
     .lt("check_in", input.to)
     .gt("check_out", input.from)
-    .in("status", ["pending_payment", "confirmed", "manual_review", "completed"])
+    .in(
+      "status",
+      input.bookingStatus
+        ? [input.bookingStatus]
+        : ["pending_payment", "confirmed", "manual_review", "completed"],
+    )
     .order("check_in", { ascending: true });
   if (input.propertyIds.length) bookingsQuery = bookingsQuery.in("property_id", input.propertyIds);
 
