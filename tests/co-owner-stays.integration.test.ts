@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -11,11 +12,13 @@ const OWNER = "fixture.coowner.a";
 const OTHER = "fixture.coowner.b";
 const PASSWORD = "fixture-password-1";
 const PROPERTY_NAME = "Fixture Copropietarios";
+const SLUG_PREFIX = "fixture-copropietarios";
 const email = (username: string) => `${username}@copropietarios.local`;
 
 describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", () => {
   let admin: SupabaseClient;
   let ownerId: string;
+  let propertyId: string;
 
   // Cliente autenticado como el copropietario: la RPC deriva la cuenta de auth.uid(),
   // así que el test tiene que pasar por el login real.
@@ -41,7 +44,44 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
       ...overrides,
     });
 
-  const createAccount = async (username: string, propertyName: string, roomCount: number) => {
+  // Un departamento, un grupo a la vez: la RPC exige la cuenta vinculada a una propiedad
+  // publicada para poder cruzar contra las reservas.
+  const createProperty = async (suffix: string) => {
+    const { data, error } = await admin
+      .from("properties")
+      .insert({
+        name: `${PROPERTY_NAME} ${suffix}`,
+        slug: `${SLUG_PREFIX}-${suffix}-${Date.now()}`,
+        status: "published",
+        base_price_minor: 50000,
+        max_guests: 4,
+        minimum_nights: 1,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    return data.id as string;
+  };
+
+  const book = (checkIn: string, checkOut: string) =>
+    admin.rpc("create_booking_with_hold", {
+      p_property_id: propertyId,
+      p_check_in: checkIn,
+      p_check_out: checkOut,
+      p_guest_count: 2,
+      p_guest_name: "Fixture Reserva",
+      p_guest_email: "fixture-copropietarios@rentamar.test",
+      p_guest_phone: "70000000",
+      p_access_token_hash: createHash("sha256").update("secret-token").digest("hex"),
+      p_hold_minutes: 30,
+    });
+
+  const createAccount = async (
+    username: string,
+    propertyName: string,
+    roomCount: number,
+    linkedPropertyId: string,
+  ) => {
     const { data, error } = await admin.auth.admin.createUser({
       email: email(username),
       password: PASSWORD,
@@ -60,6 +100,7 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
       username,
       property_name: propertyName,
       room_count: roomCount,
+      property_id: linkedPropertyId,
     });
     if (insertErr) throw insertErr;
     return data.user.id;
@@ -78,13 +119,22 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
       await admin.from("co_owner_stays").delete().eq("account_id", data.id);
       await admin.auth.admin.deleteUser(data.id);
     }
+    const { data: properties } = await admin
+      .from("properties")
+      .select("id")
+      .like("slug", `${SLUG_PREFIX}-%`);
+    for (const property of properties ?? []) {
+      await admin.from("bookings").delete().eq("property_id", property.id);
+      await admin.from("properties").delete().eq("id", property.id);
+    }
   };
 
   beforeAll(async () => {
     admin = createClient(url!, serviceKey!, { auth: { persistSession: false } });
     await purgeFixture();
-    ownerId = await createAccount(OWNER, PROPERTY_NAME, 3);
-    await createAccount(OTHER, "Fixture Otra Propiedad", 2);
+    propertyId = await createProperty("a");
+    ownerId = await createAccount(OWNER, PROPERTY_NAME, 3, propertyId);
+    await createAccount(OTHER, "Fixture Otra Propiedad", 2, await createProperty("b"));
   }, 30_000);
 
   afterAll(purgeFixture);
@@ -97,7 +147,7 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
 
     const { data: stay } = await admin
       .from("co_owner_stays")
-      .select("username, property_name, room_count, account_id, adults, minors")
+      .select("username, property_name, room_count, account_id, property_id, adults, minors")
       .eq("id", stayId)
       .single();
     expect(stay).toMatchObject({
@@ -105,6 +155,7 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
       property_name: PROPERTY_NAME,
       room_count: 3,
       account_id: ownerId,
+      property_id: propertyId,
       adults: 2,
       minors: 1,
     });
@@ -150,7 +201,10 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
 
   it("la RLS no deja ver las estadías de otra cuenta", async () => {
     const owner = await signIn(OWNER);
-    const { data: created } = await register(owner);
+    const { data: created } = await register(owner, {
+      p_check_in_at: "2031-06-01T14:00:00-04:00",
+      p_check_out_at: "2031-06-03T10:00:00-04:00",
+    });
     const stayId = (created as { stayId: string }).stayId;
 
     const other = await signIn(OTHER);
@@ -159,5 +213,52 @@ describe.runIf(Boolean(url && anonKey && serviceKey))("register_co_owner_stay", 
 
     const { data: own } = await owner.from("co_owner_stays").select("id").eq("id", stayId);
     expect(own).toHaveLength(1);
+  });
+
+  it("rechaza un segundo ingreso que pisa el horario de otro", async () => {
+    const client = await signIn(OWNER);
+    // El primer test registró del 1 (14:00) al 3 (10:00) de mayo.
+    const { error } = await register(client, {
+      p_check_in_at: "2031-05-02T11:00:00-04:00",
+      p_check_out_at: "2031-05-04T12:00:00-04:00",
+    });
+    expect(error?.message).toContain("STAY_OVERLAP");
+  });
+
+  it("deja entrar a las 10:00 a quien llega justo cuando el anterior sale", async () => {
+    const client = await signIn(OWNER);
+    const { error } = await register(client, {
+      p_check_in_at: "2031-05-03T10:00:00-04:00",
+      p_check_out_at: "2031-05-03T20:00:00-04:00",
+    });
+    expect(error).toBeNull();
+  });
+
+  it("la web no puede vender noches donde el propietario ya registró gente", async () => {
+    const { error } = await book("2031-05-01", "2031-05-02");
+    expect(error?.message).toContain("CO_OWNER_STAY_CONFLICT");
+  });
+
+  it("el propietario no puede registrar encima de una reserva de RentaMar", async () => {
+    const { error: bookingError } = await book("2031-07-10", "2031-07-12");
+    expect(bookingError).toBeNull();
+
+    const client = await signIn(OWNER);
+    const { error } = await register(client, {
+      p_check_in_at: "2031-07-11T09:00:00-04:00",
+      p_check_out_at: "2031-07-11T18:00:00-04:00",
+    });
+    expect(error?.message).toContain("STAY_OVERLAP");
+  });
+
+  it("rechaza una cuenta sin departamento vinculado", async () => {
+    await admin.from("co_owner_accounts").update({ property_id: null }).eq("id", ownerId);
+    const client = await signIn(OWNER);
+    const { error } = await register(client, {
+      p_check_in_at: "2031-09-01T14:00:00-04:00",
+      p_check_out_at: "2031-09-02T10:00:00-04:00",
+    });
+    expect(error?.message).toContain("CO_OWNER_NO_PROPERTY");
+    await admin.from("co_owner_accounts").update({ property_id: propertyId }).eq("id", ownerId);
   });
 });

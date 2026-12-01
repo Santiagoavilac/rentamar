@@ -318,6 +318,26 @@ export function mapPostgresError(message: string | undefined): AppError {
       return new ValidationError("Completá nombre, CI y teléfono");
     case "GUEST_LIMIT_EXCEEDED":
       return new ValidationError("Superaste el límite de huéspedes de tu cuenta");
+    // Un departamento, un grupo a la vez: el ingreso del copropietario y las reservas de
+    // RentaMar no se pueden pisar en el horario.
+    case "STAY_OVERLAP":
+      return new AppError(
+        "STAY_OVERLAP",
+        "El departamento ya tiene huéspedes registrados en ese horario. Si necesitás sumar a alguien, comunicate con la administración de RentaMar.",
+        409,
+      );
+    case "CO_OWNER_NO_PROPERTY":
+      return new AppError(
+        "CO_OWNER_NO_PROPERTY",
+        "Tu cuenta todavía no está vinculada a un departamento. Pedile a la administración de RentaMar que la vincule.",
+        409,
+      );
+    case "CO_OWNER_STAY_CONFLICT":
+      return new AppError(
+        "CO_OWNER_STAY_CONFLICT",
+        "Esas fechas ya no están disponibles: el propietario registró un ingreso en el departamento.",
+        409,
+      );
     // Control de acceso.
     case "STAY_NOT_FOUND":
       return new NotFoundError("Estadía no encontrada");

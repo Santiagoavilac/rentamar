@@ -790,6 +790,7 @@ export type Database = {
           minors: number;
           nationality: string | null;
           phone: string;
+          property_id: string | null;
           property_name: string;
           room_count: number;
           username: string;
@@ -808,6 +809,7 @@ export type Database = {
           minors?: number;
           nationality?: string | null;
           phone: string;
+          property_id?: string | null;
           property_name: string;
           room_count: number;
           username: string;
@@ -826,6 +828,7 @@ export type Database = {
           minors?: number;
           nationality?: string | null;
           phone?: string;
+          property_id?: string | null;
           property_name?: string;
           room_count?: number;
           username?: string;
@@ -836,6 +839,13 @@ export type Database = {
             columns: ["account_id"];
             isOneToOne: false;
             referencedRelation: "co_owner_accounts";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "co_owner_stays_property_id_fkey";
+            columns: ["property_id"];
+            isOneToOne: false;
+            referencedRelation: "properties";
             referencedColumns: ["id"];
           },
         ];
